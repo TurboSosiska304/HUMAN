@@ -220,6 +220,7 @@ $env:VICTORY_AMBIENT_KEEP_SKY = "1"
 | `VICTORY_UPLOAD_AHEAD` / `VICTORY_SHOW_AFTER` | `1` / `1` | Dedicated copy-queue texture uploads published only after completion |
 | `VICTORY_CARD_BUFFERS_MIN_KB` | `64` | Promotes buffers `>= 64 KiB` to GPU-resident shadow copies |
 | `VICTORY_AMBIENT` / `VICTORY_AMBIENT_AIR` | `0.8` / `1.5` | Directional screen-space SH indirect fallback + indoor fog clamp when RT is off |
+| `VICTORY_AMBIENT_FLOOR` | off | Bounced-light floor under the estimated diffuse light (units of `constant:<level>`); keeps dark window-lit interiors from going black when direct-only estimate is near zero |
 
 ---
 

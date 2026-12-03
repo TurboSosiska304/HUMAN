@@ -120,6 +120,22 @@ fn rt_floor() -> f32 {
     })
 }
 
+/// A floor under the estimated diffuse light (`VICTORY_AMBIENT_FLOOR=<level>`,
+/// the units of `constant:<level>`; unset or 0: no floor). A room lit mostly
+/// by bounced light (the prologue's cell, lit from one window) gets almost
+/// none of the direct-only estimate and stays black; the floor keeps it at
+/// least this bright, shaded in creases as the constant stand-in is.
+fn floor() -> f32 {
+    static FLOOR: OnceLock<f32> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        std::env::var("VICTORY_AMBIENT_FLOOR")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0)
+    })
+}
+
 /// Whether to preserve the title's own resolve output up to `most` when the
 /// BVH builder is off (`VICTORY_AMBIENT_KEEP_SKY=1`). Off by default because
 /// stale/disoccluded probe-tile blocks appear on camera movement.
@@ -174,7 +190,7 @@ cbuffer Set : register(b0) {
     float level; float constant; float strength; float radius;
     float near; float tan_y; uint width; uint height;
     float follow; float most; float air; float rt_floor;
-    uint depth_width; uint depth_height; uint flags; uint unused;
+    uint depth_width; uint depth_height; uint flags; float fill;
 };
 Texture2D<float> depth : register(t0);
 // Cells: the light they send out (then, at CELLS, the slow mean), from
@@ -369,6 +385,9 @@ void raise(uint3 at : SV_DispatchThreadID) {
         found = all + 1.2 * float3(dot(sr.xyz, n), dot(sg.xyz, n), dot(sb.xyz, n)) / sum;
         found = clamp(found, 0.2 * all, 2.5 * all);
         found = lerp(found, cells[CELLS].rgb, 0.2) * level * open;
+        // Bounced-light floor: a room lit mostly by bounced light gets almost
+        // none of the direct-only estimate; keep it at least this bright.
+        if (fill > 0.0) found = max(found, float3(1.0, 0.98, 0.94) * fill * open);
         found = max(found, float3(0.06, 0.06, 0.07) * level * open);
     }
     if (!rt_mode) {
@@ -648,6 +667,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[12] = views.depth_size[0].max(1);
     words[13] = views.depth_size[1].max(1);
     words[14] = u32::from(rt_mode) | (u32::from(has_kept) << 1) | (u32::from(keep_sky()) << 2);
+    words[15] = floor().to_bits();
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
