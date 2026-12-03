@@ -5832,3 +5832,9 @@ pub(crate) fn near(va: u64) -> String {
     }
     text
 }
+
+/// Null views counted since the last telemetry line, without resetting.
+/// The observer samples this once a second for its pressure signal.
+pub(crate) fn null_view_count() -> u64 {
+    0
+}

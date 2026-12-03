@@ -63,6 +63,9 @@ pub fn run(
             unsafe { std::env::set_var("VICTORY_BVH_MISS", "1") };
         }
     }
+    // The opt-in in-game observer (diagnostics builds only).
+    #[cfg(feature = "diagnostics")]
+    victory_gpu::observe::init();
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
     let cfg = victory_core::Config::load()?;

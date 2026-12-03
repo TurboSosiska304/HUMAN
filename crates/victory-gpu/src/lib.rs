@@ -49,6 +49,8 @@ mod land;
 mod mesh_indirect;
 pub mod list;
 pub mod object;
+#[cfg(all(windows, feature = "diagnostics"))]
+pub mod observe;
 pub mod pipeline;
 #[cfg(windows)]
 mod picked;
