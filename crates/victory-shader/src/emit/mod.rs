@@ -3080,6 +3080,7 @@ mod atomic_tests {
                 &structure::structure(&p).unwrap(),
                 &io::raise(&p, &native).unwrap(),
                 &resource::track(&p, &native.layout, native.stage, None).unwrap(),
+                false,
             )
             .unwrap();
             let container = Container::parse(&shader.dxil).unwrap();
