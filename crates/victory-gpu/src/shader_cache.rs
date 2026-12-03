@@ -83,6 +83,7 @@ fn build() -> [u8; 32] {
             "VICTORY_BVH_MISS",
             "VICTORY_NAN_SCRUB",
             "VICTORY_THREAD_TICKET",
+            "VICTORY_GUARDED_DESCRIPTORS",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
@@ -103,6 +104,11 @@ fn build() -> [u8; 32] {
         }
         // And which clean-up passes ran over the translated code.
         bytes.extend_from_slice(&victory_shader::emit::shader_opt().to_le_bytes());
+        let guarded = victory_shader::resource::guarded_descriptors();
+        if !guarded {
+            tracing::warn!("VICTORY_GUARDED_DESCRIPTORS=0: descriptors read by all reaching lanes");
+        }
+        bytes.push(u8::from(guarded));
         bytes
     });
     let mut hash = blake3::Hasher::new();

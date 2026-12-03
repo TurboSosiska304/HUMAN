@@ -430,6 +430,16 @@ const MAX_JOINS: usize = 8;
 /// VGPR values followed for one dword of a descriptor kept per lane.
 const MAX_COPIES: usize = 64;
 
+/// Whether the lanes that read a descriptor are those EXEC lets run the
+/// access, not all that reach it ([`Tracer::descriptor`]; on unless
+/// `VICTORY_GUARDED_DESCRIPTORS=0`). Taken without its early-outs a program's
+/// lanes that would have left walk on with EXEC clear, so reaching an access
+/// no longer says a lane runs it (VI-BR-PORT 30c29edf).
+pub fn guarded_descriptors() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_GUARDED_DESCRIPTORS").is_none_or(|v| v != "0"))
+}
+
 impl<'a> Tracer<'a> {
     fn new(
         p: &'a Program,
@@ -1135,11 +1145,15 @@ impl<'a> Tracer<'a> {
         {
             words = raw.to_vec();
         }
-        // Only the lanes that reach and run the access read the descriptor.
+        // Only the lanes that reach the access read the descriptor, and of
+        // those only the ones EXEC lets run it (VICTORY_GUARDED_DESCRIPTORS=0:
+        // as before, reaching alone).
         let mut known = Vec::new();
         if let Some(l) = self.lanes {
             known.push((l.reach[at.0], true));
-            if let Some(guard) = l.guards[at.0][at.1] {
+            if guarded_descriptors()
+                && let Some(guard) = l.guards[at.0][at.1]
+            {
                 known.push((guard, true));
             }
         }
