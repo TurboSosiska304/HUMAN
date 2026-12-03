@@ -136,7 +136,9 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+    let wave64 = crate::host::Host::wave64_only();
+    let translate =
+        |c: &[u8]| victory_shader::emit::translate_with(c, wave64).map_err(|e| e.to_string());
     match CACHE.get() {
         Some(cache) => cached(cache, &build(), container, translate),
         None => translate(container),
@@ -146,8 +148,11 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
 /// A container's mesh program run as compute (hosts without mesh shaders,
 /// issue #3), from the cache when there is one.
 pub(crate) fn mesh_fallback(container: &[u8]) -> Result<MeshFallback, String> {
-    let translate =
-        |c: &[u8]| victory_shader::emit::translate_mesh_as_compute(c).map_err(|e| e.to_string());
+    let wave64 = crate::host::Host::wave64_only();
+    let translate = |c: &[u8]| {
+        victory_shader::emit::translate_mesh_as_compute_with(c, wave64)
+            .map_err(|e| e.to_string())
+    };
     match CACHE.get() {
         Some(cache) => {
             let build = build();

@@ -94,6 +94,7 @@ fn lowered(native: &NativeProgram, host_wave: u32) -> Result<HostShader, ShaderE
         prims: Vec::new(),
         mesh_stride: 0,
         mesh_as_compute: false,
+            wave64: false,
         force_bvh_miss: false,
     });
     lower::TEST_HOST_WAVE.set(was);

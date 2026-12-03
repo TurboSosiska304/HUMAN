@@ -130,6 +130,7 @@ fn lowered_counted(
         prims: Vec::new(),
         mesh_stride: 0,
         mesh_as_compute: false,
+            wave64: false,
         force_bvh_miss: false,
     }, counted);
     lower::TEST_HOST_WAVE.set(was);
@@ -270,6 +271,7 @@ fn on_64_lanes(native: &NativeProgram, p: &ir::Program) -> HostShader {
         prims: Vec::new(),
         mesh_stride: 0,
         mesh_as_compute: false,
+            wave64: false,
         force_bvh_miss: false,
     });
     lower::TEST_HOST_WAVE.set(was);

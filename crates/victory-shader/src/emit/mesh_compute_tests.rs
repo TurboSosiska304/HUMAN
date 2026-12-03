@@ -220,6 +220,7 @@ fn lowered_with_max_primitives(
         mesh_stride: max_primitives,
         force_bvh_miss: false,
         mesh_as_compute: as_compute,
+        wave64: false,
     })
     .expect("lower");
     let s = shader(HwStage::Ms, l.dxil);
@@ -1045,6 +1046,7 @@ fn bench_lowered() -> (HostShader, MeshLayout) {
         mesh_stride: 32,
         force_bvh_miss: false,
         mesh_as_compute: true,
+            wave64: false,
     })
     .expect("lower");
     let s = shader(HwStage::Ms, l.dxil);
@@ -1344,6 +1346,7 @@ fn lowered_native(native: &NativeProgram, as_compute: bool) -> HostShader {
         mesh_stride: 3,
         force_bvh_miss: false,
         mesh_as_compute: as_compute,
+        wave64: false,
     })
     .expect("lower");
     let s = HostShader {

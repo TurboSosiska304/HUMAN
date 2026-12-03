@@ -86,6 +86,9 @@ pub(crate) struct Parts<'a> {
     /// Mesh: emit a compute shader that writes the outputs to the mesh
     /// output UAVs ([`super::MeshLayout`]) instead of a mesh shader.
     pub mesh_as_compute: bool,
+    /// Emit wave64 even for console wave32 programs (hosts with a 64-lane
+    /// minimum wave reject a declared 32-lane wave at PSO creation).
+    pub wave64: bool,
 }
 
 enum Stop {
@@ -1532,7 +1535,7 @@ impl<'a> Lower<'a> {
             }) || lane_constant_masks(x.st)
                 // (a branch the wave takes together asks the wave)
                 || !x.st.wide.is_empty();
-            let mut wave = if x.native.wave64 { 64 } else { 32 };
+            let mut wave = if x.native.wave64 || x.wave64 { 64 } else { 32 };
             let group = cs.threads.iter().product::<u32>();
             let one_wave = group <= wave;
             // A host whose waves are at most 32 lanes (NVIDIA) refuses `WaveSize(64)`. A console
@@ -1647,18 +1650,7 @@ impl<'a> Lower<'a> {
                 s.lds_dwords += 1;
             }
             if console_lanes || one_wave && s.lds_dwords > 0 {
-                // A host whose waves are 64 lanes cannot run a program that
-                // asks for 32: it refuses the pipeline (vkd3d:
-                // "Required WaveSize range [32, 32], but supported range is
-                // [64, 64]"). Such a program is left without a wave size, so
-                // the host runs it in a wave of 64, which holds two console
-                // waves; lane code that stays inside one console wave keeps
-                // its meaning when the emitter masks by the console width.
-                if wave == 32 && host_max_wave() == 64 {
-                    s.wave_size = None;
-                } else {
-                    s.wave_size = Some(wave);
-                }
+                s.wave_size = Some(wave);
             }
         }
         // The title's barriers a thread of the group may never reach, which
@@ -13195,6 +13187,7 @@ mod tests {
             mesh_stride: 0,
             force_bvh_miss: false,
             mesh_as_compute: false,
+            wave64: false,
         })
         .map(|_| ())
     }
@@ -13247,6 +13240,7 @@ mod tests {
             mesh_stride: 0,
             force_bvh_miss: false,
             mesh_as_compute: false,
+            wave64: false,
         })
     }
 
@@ -13419,6 +13413,7 @@ mod tests {
             mesh_stride: 0,
             force_bvh_miss: false,
             mesh_as_compute: false,
+            wave64: false,
         }).unwrap();
 
         let container =

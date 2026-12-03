@@ -635,6 +635,14 @@ pub fn mesh_output_bytes(container: &[u8]) -> Result<Option<u32>, ShaderError> {
 /// shader that writes its vertices and triangles to buffers, and the
 /// vertex shader that draws them ([`MeshFallback`]).
 pub fn translate_mesh_as_compute(container: &[u8]) -> Result<MeshFallback, ShaderError> {
+    translate_mesh_as_compute_with(container, false)
+}
+
+/// As [`translate_mesh_as_compute`], forcing wave64 for 64-lane-minimum hosts.
+pub fn translate_mesh_as_compute_with(
+    container: &[u8],
+    wave64: bool,
+) -> Result<MeshFallback, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
@@ -652,7 +660,7 @@ pub fn translate_mesh_as_compute(container: &[u8]) -> Result<MeshFallback, Shade
     let res = resource::track(&p, &native.layout, native.stage, st.as_ref().ok())?;
     let io = io::raise(&p, &native)?;
     let st = st?;
-    emit_mesh_as_compute(&c, &native, &p, &st, &io, &res)
+    emit_mesh_as_compute(&c, &native, &p, &st, &io, &res, wave64)
 }
 
 /// [`translate_mesh_as_compute`] for a program whose earlier stages already
@@ -664,6 +672,7 @@ pub fn emit_mesh_as_compute(
     st: &structure::Structured,
     io: &io::Io,
     res: &resource::Resources,
+    wave64: bool,
 ) -> Result<MeshFallback, ShaderError> {
     let crate::native::StageIo::Ms(ms) = &native.io else {
         return Err(ShaderError::Unsupported {
@@ -671,7 +680,7 @@ pub fn emit_mesh_as_compute(
             what: "a mesh program run as compute that is no mesh program",
         });
     };
-    let (compute, outputs, prims) = emit_with(c, native, p, st, io, res, true)?;
+    let (compute, outputs, prims) = emit_with(c, native, p, st, io, res, true, wave64)?;
     let layout = MeshLayout {
         threads: ms.threads,
         max_vertices: ms.max_vertices,
@@ -721,9 +730,16 @@ fn fallback_vertex_shader(
 /// already translated came out changed (an extra evaluation in each), for
 /// the sake of 9 that did not translate.
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
-    match translate_plain(container) {
+    translate_with(container, false)
+}
+
+/// As [`translate`], with `wave64` forcing console wave32 programs to be
+/// emitted for a 64-lane host wave (Polaris/GCN4 reject a declared 32-lane
+/// wave at PSO creation).
+pub fn translate_with(container: &[u8], wave64: bool) -> Result<HostShader, ShaderError> {
+    match translate_plain(container, wave64) {
         Err(ShaderError::Unsupported { what, .. }) if what == lower::FIRST_HALF => {
-            lower::with_first_half_pairs(|| translate_plain(container))
+            lower::with_first_half_pairs(|| translate_plain(container, wave64))
         }
         other => other,
     }
@@ -776,7 +792,7 @@ fn safe_rt_wide_candidate(c: &Container, native: &NativeProgram) -> bool {
     })
 }
 
-fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
+fn translate_plain(container: &[u8], wave64: bool) -> Result<HostShader, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
@@ -801,7 +817,7 @@ fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
     let res = resource::track(&p, &native.layout, native.stage, st.as_ref().ok())?;
     let io = io::raise(&p, &native)?;
     let st = st?;
-    emit(&c, &native, &p, &st, &io, &res)
+    emit(&c, &native, &p, &st, &io, &res, wave64)
 }
 
 /// Emits a program whose earlier stages already ran.
@@ -812,10 +828,11 @@ pub fn emit(
     st: &structure::Structured,
     io: &io::Io,
     res: &resource::Resources,
+    wave64: bool,
 ) -> Result<HostShader, ShaderError> {
     // (what an earlier program's lowering on this thread left behind)
     lower::take_needs();
-    let mut original = emit_program(c, native, p, st, io, res);
+    let mut original = emit_program(c, native, p, st, io, res, wave64);
     // A console wave64 compute program on a host of 32-lane waves that
     // still needs 64 lanes, or whose cross-lane code sits where not every
     // lane runs: once more with its early-outs left out
@@ -913,7 +930,7 @@ pub fn emit(
         ];
         forms[0].1 = form("without early-outs", ir::without_early_outs(p));
         if let Some((p, st, io, res)) = &forms[0].1 {
-            let again = emit_program(c, native, p, st, io, res);
+            let again = emit_program(c, native, p, st, io, res, wave64);
             report("without early-outs", &again);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
@@ -921,7 +938,7 @@ pub fn emit(
         }
         forms[1].1 = form("without skips", ir::without_skips(p, false));
         if let Some((p, st, io, res)) = &forms[1].1 {
-            let again = emit_program(c, native, p, st, io, res);
+            let again = emit_program(c, native, p, st, io, res, wave64);
             report("without skips", &again);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
@@ -956,7 +973,7 @@ pub fn emit(
                 let deep_on = std::env::var_os("VICTORY_WAVE_DEEP_SKIPS").is_none_or(|v| v != "0");
                 let deep = if deep_on { form("without skips, scalars followed", ir::without_skips(p, true)) } else { None };
                 if let Some((p, st, io, res)) = &deep {
-                    let again = emit_program(c, native, p, st, io, res);
+                    let again = emit_program(c, native, p, st, io, res, wave64);
                     report("without skips, scalars followed", &again);
                     if done(&again) {
                         return again.map(|(shader, _)| shader);
@@ -991,7 +1008,7 @@ pub fn emit(
                 if let Some((p, st, io, res)) = f
                     && idiom(p, st) == exact
                 {
-                    let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
+                    let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res, wave64));
                     report(&format!("local waves ({}), {name}", if exact { "idiom" } else { "APPROXIMATE" }), &local);
                     if done(&local) {
                         return local.map(|(shader, _)| shader);
@@ -999,7 +1016,7 @@ pub fn emit(
                 }
             }
             if idiom(p, st) == exact {
-                let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
+                let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res, wave64));
                 report(if exact { "local waves (idiom)" } else { "local waves (APPROXIMATE)" }, &local);
                 if done(&local) {
                     return local.map(|(shader, _)| shader);
@@ -1011,14 +1028,14 @@ pub fn emit(
             if !strict {
                 for (name, f) in &forms {
                     if let Some((p, st, io, res)) = f {
-                        let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                        let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res, wave64));
                         report(&format!("local waves (APPROXIMATE, any mask), {name}"), &local);
                         if done(&local) {
                             return local.map(|(shader, _)| shader);
                         }
                     }
                 }
-                let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res, wave64));
                 report("local waves (APPROXIMATE, any mask)", &local);
                 if done(&local) {
                     return local.map(|(shader, _)| shader);
@@ -1038,7 +1055,7 @@ pub fn emit(
             let again = widen(c, native, p, std::env::var_os("VICTORY_WAVE_WHY").is_some(), false);
             match again {
                 Ok(_) => again,
-                Err(_) => emit_program(c, native, p, st, io, res),
+                Err(_) => emit_program(c, native, p, st, io, res, wave64),
             }
         }
         other => other,
@@ -1067,7 +1084,7 @@ pub fn emit(
     let st = structure::structure(&p)?;
     let io = io::raise(&p, native)?;
     let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
-    emit_program(c, native, &p, &st, &io, &res).and_then(supported)
+    emit_program(c, native, &p, &st, &io, &res, wave64).and_then(supported)
 }
 
 /// `p` (a console wave64 compute program on a host of 32-lane waves) with the per-lane
@@ -1106,7 +1123,7 @@ fn widen(
         let io = io::raise(p, native)?;
         let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
         lower::take_needs();
-        let r = emit_program(c, native, p, &st, &io, &res);
+        let r = emit_program(c, native, p, &st, &io, &res, wave64);
         let needs = lower::take_needs();
         // (or translated for 64-lane waves still: shared memory read and written where not
         // every lane runs, whose blocks the lowering names too)
@@ -1232,6 +1249,7 @@ fn emit_program_with(
     io: &io::Io,
     res: &resource::Resources,
     mesh_as_compute: bool,
+    wave64: bool,
 ) -> Result<
     (
         HostShader,
@@ -1324,6 +1342,7 @@ fn emit_program_with(
         mesh_stride,
         force_bvh_miss,
         mesh_as_compute,
+        wave64,
     })?;
     let counted = match early {
         EarlyDepth::NotAsked => None,
@@ -1368,8 +1387,9 @@ fn emit_program(
     st: &structure::Structured,
     io: &io::Io,
     res: &resource::Resources,
+    wave64: bool,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
-    emit_program_with(c, native, p, st, io, res, false).map(|(s, w, _, _)| (s, w))
+    emit_program_with(c, native, p, st, io, res, false, wave64).map(|(s, w, _, _)| (s, w))
 }
 
 /// [`emit_program_with`] for a mesh program lowered as compute: the shader
@@ -1382,8 +1402,9 @@ fn emit_with(
     io: &io::Io,
     res: &resource::Resources,
     mesh_as_compute: bool,
+    wave64: bool,
 ) -> Result<(HostShader, Vec<container::SigElement>, Vec<container::SigElement>), ShaderError> {
-    emit_program_with(c, native, p, st, io, res, mesh_as_compute)
+    emit_program_with(c, native, p, st, io, res, mesh_as_compute, wave64)
         .map(|(s, _, o, p)| (s, o, p))
 }
 
@@ -1645,7 +1666,7 @@ mod tests {
             let st = crate::structure::structure(&p).unwrap();
             let res = crate::resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
             let io = crate::io::raise(&p, &native).unwrap();
-            super::emit(&c, &native, &p, &st, &io, &res).unwrap().dxil
+            super::emit(&c, &native, &p, &st, &io, &res, false).unwrap().dxil
         };
         let (Some(low), Some(high)) = (
             dump_dxil(&dump(false, 0, false)),
@@ -1743,7 +1764,7 @@ mod tests {
         let st = structure::structure(&p).unwrap();
         let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
         let io = io::raise(&p, &native).unwrap();
-        let out = emit(&c, &native, &p, &st, &io, &res).unwrap();
+        let out = emit(&c, &native, &p, &st, &io, &res, false).unwrap();
         // dxil.dll, where there is one, checks the flags against the module.
         #[cfg(windows)]
         if let Ok(mut v) = super::validator::Validator::load(
@@ -1860,7 +1881,7 @@ mod tests {
             let st = structure::structure(&p)?;
             let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
             let io = io::raise(&p, &native)?;
-            let out = emit(&c, &native, &p, &st, &io, &res)?;
+            let out = emit(&c, &native, &p, &st, &io, &res, false)?;
             #[cfg(windows)]
             if let Ok(mut v) = super::validator::Validator::load(
                 super::validator::Validator::default_path().as_deref(),
@@ -1961,7 +1982,7 @@ mod tests {
         let st = structure::structure(&p).unwrap();
         let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
         let io = io::raise(&p, &native).unwrap();
-        let out = emit(&c, &native, &p, &st, &io, &res).unwrap();
+        let out = emit(&c, &native, &p, &st, &io, &res, false).unwrap();
 
         let sampler = StaticSampler::from_words([0; 4]);
         let comparison = StaticSampler {
@@ -2008,7 +2029,7 @@ mod tests {
         let io = io::raise(&p, &native).unwrap();
         let container = crate::dxbc::build(&[]);
         let c = Container::parse(&container).unwrap();
-        if let Err(e) = emit(&c, &native, &p, &st, &io, &res) {
+        if let Err(e) = emit(&c, &native, &p, &st, &io, &res, false) {
             assert!(e.to_string().contains("its own value"), "{e}");
         }
     }
@@ -2057,7 +2078,7 @@ mod tests {
         let st = structure::structure(&p).unwrap();
         let container = crate::dxbc::build(&[]);
         let c = Container::parse(&container).unwrap();
-        emit(&c, &native, &p, &st, &io, &res).map(|_| ())
+        emit(&c, &native, &p, &st, &io, &res, false).map(|_| ())
     }
 
     /// The high dword of a wave64 mask rewritten alone (`s_mov_b32 vcc_hi`
@@ -2304,7 +2325,7 @@ mod tests {
         let st = structure::structure(&p).unwrap();
         let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
         let io = io::raise(&p, &native).unwrap();
-        let ps = emit(&c, &native, &p, &st, &io, &res).unwrap();
+        let ps = emit(&c, &native, &p, &st, &io, &res, false).unwrap();
         if let Some(path) = super::validator::Validator::default_path() {
             let mut v = super::validator::Validator::load(Some(&path)).unwrap();
             v.validate(&mut ps.dxil.clone()).unwrap();
@@ -2431,7 +2452,7 @@ mod tests {
         let st = structure::structure(&p)?;
         let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
         let io = io::raise(&p, &native)?;
-        emit(&c, &native, &p, &st, &io, &res)
+        emit(&c, &native, &p, &st, &io, &res, false)
     }
 
     /// A primitive export's corners are 9-bit indices: the edge flag above
@@ -2599,7 +2620,7 @@ mod tests {
             let res =
                 crate::resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
             let io = crate::io::raise(&p, &native).unwrap();
-            let out = super::emit(&c, &native, &p, &st, &io, &res).unwrap();
+            let out = super::emit(&c, &native, &p, &st, &io, &res, false).unwrap();
             // dxil.dll, where there is one, checks PSV0 against the module.
             #[cfg(windows)]
             if let Ok(mut v) = super::validator::Validator::load(
@@ -2669,7 +2690,7 @@ mod tests {
         let res = crate::resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
         let io = crate::io::raise(&p, &native).unwrap();
         // Translated or refused with a reason; it must not panic.
-        let _ = super::emit(&c, &native, &p, &st, &io, &res);
+        let _ = super::emit(&c, &native, &p, &st, &io, &res, false);
     }
 
     /// `s_buffer_load_dwordx4`, `x8` and `x16` from a raw SRV read the dwords
@@ -2762,6 +2783,7 @@ mod tests {
             prims: Vec::new(),
             mesh_stride: 0,
             mesh_as_compute: false,
+            wave64: false,
             force_bvh_miss: false,
         })
         .unwrap();
@@ -2921,6 +2943,7 @@ mod tests {
             prims: Vec::new(),
             mesh_stride: 0,
             mesh_as_compute: false,
+            wave64: false,
             force_bvh_miss: false,
         })
         .unwrap();
@@ -3154,7 +3177,7 @@ mod barycentric_tests {
         let res = resource::track(&p, &native.layout, native.stage, None)?;
         let io = io::raise(&p, &native)?;
         let st = structure::structure(&p)?;
-        emit(&c, &native, &p, &st, &io, &res)
+        emit(&c, &native, &p, &st, &io, &res, false)
     }
 
     #[test]
