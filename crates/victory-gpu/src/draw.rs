@@ -3207,7 +3207,7 @@ impl State {
             once!("VICTORY_GI_STANDIN_SKIP=1: skipping upstream ScreenProbes ray/filter dispatches");
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
-            dropped(list, self.pipeline, "dispatch");
+            dropped(self.pipeline);
             return;
         }
         if !self.bind(list, p, true) {

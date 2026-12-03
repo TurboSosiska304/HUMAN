@@ -14,6 +14,7 @@ victory-pe.workspace = true
 victory-loader.workspace = true
 victory-hle.workspace = true
 victory-shader = { workspace = true, features = ["host"] }
+victory-gpu = { workspace = true, optional = true }
 victory-game.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
@@ -26,9 +27,11 @@ walkdir.workspace = true
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
     "victory-core/diagnostics",
+    "victory-gpu/diagnostics",
     "victory-hle/diagnostics",
     "victory-loader/diagnostics",
     "victory-shader/diagnostics",
+    "dep:victory-gpu",
 ]
 gpu-bcpack = ["victory-hle/gpu-bcpack"]
 
